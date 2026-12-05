@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Ennead 阅读器</title>
+<style>
+  :root {
+    --bg: #0d0f13;
+    --panel: #171a21;
+    --text: #ece9e2;
+    --muted: #a6aab4;
+    --line: #343943;
+    --accent: #e3bd64;
+    --toolbar: 60px;
+    --bar-size: calc(var(--toolbar) + env(safe-area-inset-top));
+    --stage-top: var(--bar-size);
+    --stage-bottom: 0px;
+    --progress: 30px;
+    --gutter-left: max(12px, env(safe-area-inset-left));
+    --gutter-right: max(12px, env(safe-area-inset-right));
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.5 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  button, select, input { font: inherit; color: inherit; }
+  button, select, input {
+    min-block-size: 36px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+  }
+  button { padding: 4px 10px; cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled), select:hover { border-color: var(--accent); }
+  button:disabled { opacity: .42; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  #bar {
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 2;
+    height: var(--bar-size);
+    padding: env(safe-area-inset-top) var(--gutter-right) 0 var(--gutter-left);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg);
+  }
+  .brand { color: var(--accent); font-weight: 700; letter-spacing: .12em; }
+  .chapter-nav, .controls { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .chapter-nav { flex: 1; }
+  .chapter-nav button { flex: none; min-inline-size: 36px; }
+  #selChapter { min-width: 0; flex: 1; max-width: 360px; padding: 4px 8px; }
+
+  #stage {
+    position: fixed;
+    inset: var(--stage-top) 0 var(--stage-bottom);
+    overflow: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--line) var(--bg);
+  }
+  #stage.paged { overflow: hidden; }
+  body.immersive { --stage-top: 0px; --stage-bottom: 0px; }
+  body.immersive #bar, body.immersive #hud { display: none; }
+  #btnExit {
+    position: fixed;
+    z-index: 3;
+    top: calc(env(safe-area-inset-top) + 10px);
+    right: var(--gutter-right);
+    min-height: 44px;
+  }
+
+  #scrollView { --pagew: 980px; }
+  .pwrap {
+    position: relative;
+    width: 100%;
+    max-width: var(--pagew);
+    margin: 0 auto;
+    background: #13161c;
+  }
+  .pwrap:last-child { min-height: max(0px, calc(100dvh - var(--stage-top) - var(--stage-bottom) - 7rem)); }
+  .pwrap img {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: auto var(--ratio, 2 / 3);
+  }
+  #pageView {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    place-items: center;
+    background: #070809;
+    touch-action: pan-y pinch-zoom;
+  }
+  #pageView img { max-width: 100%; max-height: 100%; object-fit: contain; user-select: none; }
+  .zone {
+    position: absolute;
+    inset-block: 0;
+    width: 22%;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    opacity: 0;
+    color: #fff;
+    font-size: 30px;
+  }
+  .zone.left { left: 0; }
+  .zone.right { right: 0; }
+  .zone:hover:not(:disabled), .zone:focus-visible {
+    opacity: 1;
+    background: rgb(0 0 0 / 35%);
+    outline-offset: -3px;
+  }
+  .failed { visibility: hidden; }
+  .retry { position: absolute; inset: 0; display: grid; place-content: center; gap: 8px; text-align: center; }
+  #pageView .retry { inset-inline: 24%; }
+  .retry span { color: var(--muted); }
+
+  #chapterEnd {
+    min-height: 7rem;
+    padding: 16px var(--gutter-right) calc(46px + env(safe-area-inset-bottom)) var(--gutter-left);
+    display: flex;
+    justify-content: center;
+    align-items: start;
+    gap: 8px;
+  }
+  #side {
+    position: fixed;
+    inset: 0 auto 0 0;
+    margin: 0;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
+    width: min(360px, 90vw);
+    height: 100%;
+    max-height: none;
+    border: 0;
+    border-right: 1px solid var(--line);
+    color: var(--text);
+    background: var(--panel);
+  }
+  #side[open] { display: flex; flex-direction: column; }
+  #side::backdrop { background: rgb(0 0 0 / 65%); }
+  #side header, .search { padding: 12px; }
+  #side header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  #side h2 { margin: 0; font-size: 16px; }
+  #cnt, .item .count { color: var(--muted); font-size: 12px; }
+  #q { width: 100%; padding: 6px 10px; background: var(--bg); }
+  #list { flex: 1; overflow: auto; padding: 4px 10px 16px; }
+  .item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    border: 1px solid transparent;
+    text-align: left;
+  }
+  .item[aria-current="true"] { border-color: var(--accent); background: #282315; color: var(--accent); }
+  .item .name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  .item .dot { width: 7px; height: 7px; border-radius: 50%; background: #606775; }
+  .item.read .dot { background: #6caf86; }
+  .item.part .dot { background: var(--accent); }
+  .empty { padding: 48px 18px; text-align: center; color: var(--muted); }
+  .empty h1 { margin-top: 0; font-size: 20px; color: var(--text); }
+  #list .empty { padding: 20px 8px; }
+
+  #hud {
+    position: fixed;
+    z-index: 1;
+    inset: auto 0 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 8px var(--gutter-right) calc(8px + env(safe-area-inset-bottom)) var(--gutter-left);
+    background: rgb(13 15 19 / 94%);
+    color: var(--muted);
+    font-size: 12px;
+    pointer-events: none;
+  }
+  #pbar { width: min(55vw, 480px); height: 5px; accent-color: var(--accent); }
+  #pnum { min-width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
+  #toast {
+    position: fixed;
+    z-index: 4;
+    inset: auto 0 calc(48px + env(safe-area-inset-bottom));
+    width: fit-content;
+    max-width: 86vw;
+    margin: auto;
+    padding: 8px 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--panel);
+    text-align: center;
+    pointer-events: none;
+  }
+  #toast:empty { display: none; }
+
+  @media (max-width: 720px) {
+    :root {
+      --toolbar: 104px;
+      --bar-size: calc(var(--toolbar) + env(safe-area-inset-bottom));
+      --stage-top: env(safe-area-inset-top);
+      --stage-bottom: calc(var(--bar-size) + var(--progress));
+    }
+    #bar {
+      inset: auto 0 0;
+      padding: 0 var(--gutter-right) env(safe-area-inset-bottom) var(--gutter-left);
+      display: grid;
+      align-content: center;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 6px;
+      border-top: 1px solid var(--line);
+      border-bottom: 0;
+    }
+    .brand { display: none; }
+    #selChapter { max-width: none; }
+    .chapter-nav button, .controls button, #selChapter { min-height: 44px; }
+    .chapter-nav button { min-width: 44px; }
+    .controls button { flex: 1; min-width: 0; padding-inline: 3px; }
+    #hud { bottom: var(--bar-size); height: var(--progress); padding-block: 0; }
+    #toast { bottom: calc(var(--stage-bottom) + 10px); }
+    #chapterEnd { padding-bottom: 16px; }
+  }
+</style>
+</head>
+<body>
+<header id="bar">
+  <span class="brand">ENNEAD</span>
+  <nav class="chapter-nav" aria-label="章节切换">
+    <button id="btnPrevCh" aria-label="上一章" title="上一章 (J)">‹</button>
+    <select id="selChapter" aria-label="选择章节"></select>
+    <button id="btnNextCh" aria-label="下一章" title="下一章 (K)">›</button>
+  </nav>
+  <div class="controls" role="group" aria-label="阅读设置">
+    <button id="btnZoomOut" aria-label="缩窄页面" title="缩窄页面 (−)">−</button>
+    <button id="btnZoomIn" aria-label="加宽页面" title="加宽页面 (+)">＋</button>
+    <button id="btnMode" title="切换阅读模式 (M)">滚动</button>
+    <button id="btnMenu" aria-haspopup="dialog" aria-controls="side" title="打开目录 (L)">目录</button>
+    <button id="btnResume" title="回到上次阅读位置 (R)">续读</button>
+    <button id="btnImmersive" title="进入沉浸模式 (F)">沉浸</button>
+  </div>
+</header>
+<button id="btnExit" hidden>退出沉浸</button>
+
+<dialog id="side" aria-labelledby="directoryTitle">
+  <header>
+    <div>
+      <h2 id="directoryTitle">章节目录</h2>
+      <div id="cnt"></div>
+    </div>
+    <button id="btnCloseSide" aria-label="关闭目录">✕</button>
+  </header>
+  <div class="search">
+    <input id="q" type="search" aria-label="搜索章节" placeholder="搜索章节号或标题" autocomplete="off" autofocus>
+  </div>
+  <div id="list"></div>
+</dialog>
+
+<main id="stage" aria-label="阅读区" tabindex="0">
+  <div id="empty" class="empty" hidden>
+    <h1>没有可读的章节</h1>
+    <p>请把本地章节索引 <code>data.js</code> 和对应图片放在阅读器目录，再重新打开。</p>
+  </div>
+  <noscript><p class="empty">请启用 JavaScript 以打开阅读器。</p></noscript>
+  <div id="scrollView" hidden>
+    <div id="pages"></div>
+    <nav id="chapterEnd" aria-label="章末导航">
+      <button id="endPrev">上一章</button>
+      <button id="endNext">下一章</button>
+    </nav>
+  </div>
+  <div id="pageView" hidden>
+    <img id="bigImg" alt="" decoding="async" draggable="false">
+    <button class="zone left" id="zoneL" aria-label="上一页">‹</button>
+    <button class="zone right" id="zoneR" aria-label="下一页">›</button>
+  </div>
+</main>
+
+<footer id="hud" hidden>
+  <progress id="pbar" aria-label="本章阅读进度" value="0" max="1"></progress>
+  <output id="pnum" aria-live="off"></output>
+</footer>
+<div id="toast" role="status"></div>
+
+<script src="data.js"></script>
+<script>
+(() => {
+  'use strict';
+
+  const KEY = 'ennead.reader.v1';
+  const DEFAULT_WIDTH = 980;
+  const MIN_WIDTH = 420;
+  const MAX_WIDTH = 2200;
+  const data = window.ENNEAD_DATA;
+  const chapters = Array.isArray(data?.chapters)
+    ? data.chapters.filter(chapter => Array.isArray(chapter?.pages) && chapter.pages.length)
+    : [];
+  const $ = id => document.getElementById(id);
+  const stage = $('stage'), scrollView = $('scrollView'), pages = $('pages');
+  const pageView = $('pageView'), bigImg = $('bigImg'), select = $('selChapter');
+  const side = $('side'), list = $('list'), query = $('q'), menu = $('btnMenu');
+
+  if (!chapters.length) {
+    $('empty').hidden = false;
+    $('bar').querySelectorAll('button, select').forEach(control => { control.disabled = true; });
+    return;
+  }
+
+  function loadSaved() {
+    try {
+      const cookie = document.cookie.split('; ').find(entry => entry.startsWith(KEY + '='));
+      const fromCookie = () => cookie ? decodeURIComponent(cookie.slice(KEY.length + 1)) : null;
+      let raw;
+      try { raw = localStorage.getItem(KEY); } catch {}
+      const record = JSON.parse(raw ?? fromCookie());
+      return record && typeof record === 'object' && !Array.isArray(record) ? record : {};
+    } catch {
+      return {};
+    }
+  }
+
+  const saved = loadSaved();
+  const read = saved.read && typeof saved.read === 'object' ? saved.read : {};
+  const clamp = (number, low, high) => Math.min(high, Math.max(low, number));
+  const safeIndex = (number, high) => clamp(Number.isInteger(number) ? number : 0, 0, high);
+  const state = {
+    ch: 0,
+    page: 0,
+    mode: saved.mode === 'page' ? 'page' : 'scroll',
+    zoom: Number.isFinite(saved.zoom) ? clamp(saved.zoom, MIN_WIDTH, MAX_WIDTH) : DEFAULT_WIDTH
+  };
+  const current = () => chapters[state.ch];
+  const label = chapter => chapter.chapter || ('第 ' + (chapter.num ?? '?') + ' 章');
+  const lastPage = () => current().pages.length - 1;
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let wraps = [];
+  let saveTimer = 0, scrollFrame = 0, toastTimer = 0;
+  let storageNotice = false;
+
+  function toast(message) {
+    $('toast').textContent = message;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { $('toast').textContent = ''; }, 2300);
+  }
+
+  function savedPosition() {
+    const ch = saved.slug
+      ? chapters.findIndex(chapter => chapter.slug === saved.slug)
+      : saved.ch;
+    return Number.isInteger(ch) && chapters[ch] ? { ch, page: saved.page } : null;
+  }
+
+  function persist() {
+    saved.mode = state.mode;
+    saved.zoom = state.zoom;
+    try {
+      localStorage.setItem(KEY, JSON.stringify(saved));
+    } catch {
+      if (!storageNotice) {
+        storageNotice = true;
+        toast('浏览器无法跨会话保存进度，当前页面仍可续读。');
+      }
+    }
+  }
+
+  function flushPosition() {
+    if (!saveTimer) return;
+    clearTimeout(saveTimer);
+    saveTimer = 0;
+    const chapter = current();
+    saved.ch = state.ch;
+    saved.slug = chapter.slug;
+    saved.page = state.page;
+    saved.read = read;
+    if (!Number.isInteger(read[chapter.id]) || read[chapter.id] < state.page) {
+      read[chapter.id] = state.page;
+    }
+    persist();
+    if (side.open) refreshItems();
+    $('btnResume').disabled = false;
+  }
+
+  function scheduleSave() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(flushPosition, 300);
+  }
+
+  function chapterByNumber(number) {
+    return chapters.findIndex(chapter => String(chapter.num) === number);
+  }
+
+  function parseLink() {
+    const url = new URL(location.href);
+    const hash = url.hash.match(/^#\/?c\/([\d.]+)(?:\/p\/(\d+))?$/);
+    const hashChapter = hash ? chapterByNumber(hash[1]) : -1;
+    if (hashChapter >= 0) return { ch: hashChapter, page: Number(hash[2] || 1) - 1 };
+    const paramChapter = chapterByNumber(url.searchParams.get('ch'));
+    const paramPage = url.searchParams.get('page');
+    if (paramChapter >= 0) return { ch: paramChapter, page: /^\d+$/.test(paramPage ?? '') ? Number(paramPage) - 1 : 0 };
+    return null;
+  }
+
+  function writeLink() {
+    const number = current().num;
+    if (number == null) return;
+    const url = new URL(location.href);
+    if (chapterByNumber(url.searchParams.get('ch')) >= 0) {
+      url.searchParams.delete('ch');
+      url.searchParams.delete('page');
+    }
+    url.hash = '/c/' + number + '/p/' + (state.page + 1);
+    if (url.href !== location.href) {
+      try { history.replaceState(null, '', url); } catch {}
+    }
+  }
+
+  function refreshItems() {
+    list.querySelectorAll('button[data-index]').forEach(item => {
+      const index = Number(item.dataset.index);
+      const chapter = chapters[index];
+      const highest = read[chapter.id];
+      const complete = Number.isInteger(highest) && highest >= chapter.pages.length - 1;
+      const started = Number.isInteger(highest) && highest >= 0;
+      item.classList.toggle('read', complete);
+      item.classList.toggle('part', started && !complete);
+      item.setAttribute('aria-current', index === state.ch ? 'true' : 'false');
+      item.setAttribute('aria-label', label(chapter) + '，' + chapter.pages.length + ' 页' +
+        (complete ? '，已读到末页' : started ? '，读到第 ' + (highest + 1) + ' 页' : ''));
+    });
+  }
+
+  function renderList() {
+    const term = query.value.trim().toLowerCase();
+    const fragment = document.createDocumentFragment();
+    chapters.forEach((chapter, index) => {
+      if (!label(chapter).toLowerCase().includes(term) && !String(chapter.num ?? '').includes(term)) return;
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'item';
+      item.dataset.index = index;
+      const dot = document.createElement('span');
+      dot.className = 'dot';
+      dot.setAttribute('aria-hidden', 'true');
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = label(chapter);
+      const count = document.createElement('span');
+      count.className = 'count';
+      count.textContent = chapter.pages.length + ' 页';
+      item.append(dot, name, count);
+      fragment.append(item);
+    });
+    if (!fragment.childElementCount) {
+      const message = document.createElement('p');
+      message.className = 'empty';
+      message.setAttribute('role', 'status');
+      message.textContent = '没有匹配的章节';
+      fragment.append(message);
+    }
+    list.replaceChildren(fragment);
+    refreshItems();
+  }
+
+  function openSide() {
+    renderList();
+    side.showModal();
+    if (!query.value) list.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function showRetry(image) {
+    image.classList.add('failed');
+    const retry = document.createElement('div');
+    retry.className = 'retry';
+    const text = document.createElement('span');
+    text.textContent = '图片加载失败';
+    const button = document.createElement('button');
+    button.textContent = '重试';
+    button.onclick = () => {
+      image.src = image.getAttribute('src');
+      image.classList.remove('failed');
+      retry.remove();
+    };
+    retry.append(text, button);
+    image.parentElement.querySelector('.retry')?.remove();
+    image.parentElement.append(retry);
+  }
+
+  function imageLabel(index) {
+    return label(current()) + ' 第 ' + (index + 1) + ' 页';
+  }
+
+  function showSinglePage() {
+    pageView.querySelector('.retry')?.remove();
+    bigImg.classList.remove('failed');
+    bigImg.alt = imageLabel(state.page);
+    bigImg.src = current().pages[state.page].s;
+    const next = current().pages[state.page + 1];
+    if (next) {
+      const preload = new Image();
+      preload.src = next.s;
+    }
+  }
+
+  function showScrollPages() {
+    const fragment = document.createDocumentFragment();
+    wraps = current().pages.map((page, index) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'pwrap';
+      const image = document.createElement('img');
+      image.alt = imageLabel(index);
+      image.decoding = 'async';
+      image.loading = index === state.page ? 'eager' : 'lazy';
+      if (page.w > 0 && page.h > 0) {
+        image.width = page.w;
+        image.height = page.h;
+        image.style.setProperty('--ratio', page.w + ' / ' + page.h);
+      }
+      image.addEventListener('error', () => showRetry(image));
+      image.src = page.s;
+      wrap.append(image);
+      fragment.append(wrap);
+      return wrap;
+    });
+    pages.replaceChildren(fragment);
+    scrollToPage(state.page);
+  }
+
+  function syncControls() {
+    const first = state.ch === 0;
+    const last = state.ch === chapters.length - 1;
+    $('btnPrevCh').disabled = $('endPrev').disabled = first;
+    $('btnNextCh').disabled = $('endNext').disabled = last;
+    const availableWidth = stage.clientWidth;
+    $('btnZoomOut').disabled = state.mode === 'page' || state.zoom <= MIN_WIDTH || availableWidth <= MIN_WIDTH;
+    $('btnZoomIn').disabled = state.mode === 'page' || state.zoom >= Math.min(MAX_WIDTH, availableWidth);
+    $('btnMode').textContent = state.mode === 'page' ? '单页' : '滚动';
+    select.value = state.ch;
+  }
+
+  function updateProgress() {
+    $('pbar').max = lastPage() + 1;
+    $('pbar').value = state.page + 1;
+    $('pnum').textContent = (state.page + 1) + ' / ' + (lastPage() + 1);
+    $('zoneL').disabled = state.ch === 0 && state.page === 0;
+    $('zoneR').disabled = state.ch === chapters.length - 1 && state.page === lastPage();
+    writeLink();
+  }
+
+  function render() {
+    cancelAnimationFrame(scrollFrame);
+    scrollFrame = 0;
+    const paged = state.mode === 'page';
+    scrollView.hidden = paged;
+    pageView.hidden = !paged;
+    stage.classList.toggle('paged', paged);
+    if (paged) {
+      pages.replaceChildren();
+      wraps = [];
+      showSinglePage();
+    } else {
+      bigImg.removeAttribute('src');
+      scrollView.style.setProperty('--pagew', state.zoom + 'px');
+      showScrollPages();
+    }
+    syncControls();
+    updateProgress();
+    document.title = label(current()) + ' · ' + (data.title || 'Ennead');
+  }
+
+  function scrollToPage(index) {
+    stage.scrollTop = wraps[index].offsetTop;
+  }
+
+  function pageAtScroll() {
+    let low = 0, high = wraps.length - 1;
+    const top = stage.scrollTop + 2;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (wraps[middle].offsetTop <= top) low = middle;
+      else high = middle - 1;
+    }
+    return low;
+  }
+
+  function syncScroll() {
+    cancelAnimationFrame(scrollFrame);
+    scrollFrame = 0;
+    if (state.mode === 'page') return;
+    const page = pageAtScroll();
+    if (page !== state.page) {
+      state.page = page;
+      updateProgress();
+      scheduleSave();
+    }
+  }
+
+  function goTo(ch, page, remember = true) {
+    syncScroll();
+    flushPosition();
+    state.ch = safeIndex(ch, chapters.length - 1);
+    state.page = safeIndex(page, lastPage());
+    render();
+    if (remember) scheduleSave();
+  }
+
+  function changeChapter(delta) {
+    const index = state.ch + delta;
+    if (chapters[index]) goTo(index, 0);
+  }
+
+  function stepPage(delta) {
+    syncScroll();
+    const next = state.page + delta;
+    if (next < 0) {
+      const previous = chapters[state.ch - 1];
+      if (previous) goTo(state.ch - 1, previous.pages.length - 1);
+      return;
+    }
+    if (next > lastPage()) {
+      changeChapter(1);
+      return;
+    }
+    state.page = next;
+    if (state.mode === 'page') showSinglePage();
+    else scrollToPage(next);
+    updateProgress();
+    scheduleSave();
+  }
+
+  function goToEdge(page) {
+    state.page = page;
+    if (state.mode === 'page') showSinglePage();
+    else scrollToPage(page);
+    updateProgress();
+    scheduleSave();
+  }
+
+  function changeMode() {
+    syncScroll();
+    state.mode = state.mode === 'scroll' ? 'page' : 'scroll';
+    render();
+    persist();
+  }
+
+  function zoom(delta) {
+    if (state.mode === 'page' || stage.clientWidth <= MIN_WIDTH) return;
+    syncScroll();
+    const wrap = wraps[state.page];
+    const fraction = clamp((stage.scrollTop - wrap.offsetTop) / wrap.offsetHeight, 0, 1);
+    const width = Math.min(state.zoom, stage.clientWidth);
+    state.zoom = clamp(width + delta, MIN_WIDTH, MAX_WIDTH);
+    scrollView.style.setProperty('--pagew', state.zoom + 'px');
+    stage.scrollTop = wrap.offsetTop + wrap.offsetHeight * fraction;
+    syncControls();
+    persist();
+  }
+
+  function resume() {
+    syncScroll();
+    flushPosition();
+    const position = savedPosition();
+    if (!position) return;
+    goTo(position.ch, position.page, false);
+    toast('已恢复阅读位置：' + imageLabel(state.page));
+  }
+
+  function setImmersive(active) {
+    if (document.body.classList.contains('immersive') === active) return;
+    document.body.classList.toggle('immersive', active);
+    $('btnExit').hidden = !active;
+    syncControls();
+    (active ? $('btnExit') : $('btnImmersive')).focus({ preventScroll: true });
+  }
+
+  async function toggleImmersive() {
+    const active = !document.body.classList.contains('immersive');
+    setImmersive(active);
+    try {
+      if (active) {
+        await document.documentElement.requestFullscreen?.();
+        if (!document.body.classList.contains('immersive') && document.fullscreenElement) await document.exitFullscreen();
+      } else if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      }
+    } catch {}
+  }
+
+  function scrollByScreen(direction, distance = stage.clientHeight * 0.9) {
+    stage.scrollBy({ top: direction * distance, behavior: reduceMotion.matches ? 'instant' : 'smooth' });
+  }
+
+  bigImg.addEventListener('error', () => { if (state.mode === 'page') showRetry(bigImg); });
+  select.onchange = () => goTo(Number(select.value), 0);
+  $('btnPrevCh').onclick = $('endPrev').onclick = () => changeChapter(-1);
+  $('btnNextCh').onclick = $('endNext').onclick = () => changeChapter(1);
+  $('btnZoomOut').onclick = () => zoom(-120);
+  $('btnZoomIn').onclick = () => zoom(120);
+  $('btnMode').onclick = changeMode;
+  $('btnResume').onclick = resume;
+  $('btnImmersive').onclick = $('btnExit').onclick = toggleImmersive;
+  menu.onclick = openSide;
+  $('btnCloseSide').onclick = () => side.close();
+  query.oninput = renderList;
+  side.onclick = event => {
+    if (event.target !== side) return;
+    const rect = side.getBoundingClientRect();
+    if (event.clientX > rect.right || event.clientX < rect.left ||
+        event.clientY > rect.bottom || event.clientY < rect.top) side.close();
+  };
+  list.onclick = event => {
+    const button = event.target.closest('button[data-index]');
+    if (!button) return;
+    goTo(Number(button.dataset.index), 0);
+    side.close();
+  };
+  $('zoneL').onclick = () => stepPage(-1);
+  $('zoneR').onclick = () => stepPage(1);
+
+  stage.addEventListener('scroll', () => {
+    if (!scrollFrame && state.mode === 'scroll') scrollFrame = requestAnimationFrame(syncScroll);
+  }, { passive: true });
+  window.addEventListener('resize', syncControls);
+  window.addEventListener('hashchange', () => {
+    const position = parseLink();
+    if (position) goTo(position.ch, position.page, false);
+  });
+  function saveBeforeLeaving() {
+    syncScroll();
+    flushPosition();
+  }
+  window.addEventListener('pagehide', saveBeforeLeaving);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveBeforeLeaving(); });
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement) setImmersive(false);
+  });
+
+  document.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    const key = event.key.toLowerCase();
+    if (side.open) {
+      if (key === 'escape') {
+        event.preventDefault();
+        side.close();
+      }
+      return;
+    }
+    if (key === 'escape' && document.body.classList.contains('immersive')) {
+      toggleImmersive();
+      return;
+    }
+    if (event.target.closest?.('input, select, textarea, [contenteditable]')) return;
+    if (key === ' ' && event.target.closest?.('button')) return;
+
+    const paged = state.mode === 'page';
+    switch (key) {
+      case 'arrowright': case 'd': paged ? stepPage(1) : scrollByScreen(1); break;
+      case 'arrowleft': case 'a': paged ? stepPage(-1) : scrollByScreen(-1); break;
+      case 'arrowdown': if (!paged) scrollByScreen(1, 120); break;
+      case 'arrowup': if (!paged) scrollByScreen(-1, 120); break;
+      case ' ': case 'pagedown': stepPage(1); break;
+      case 'pageup': stepPage(-1); break;
+      case 'j': case 'b': changeChapter(-1); break;
+      case 'k': case 'n': changeChapter(1); break;
+      case 'm': changeMode(); break;
+      case 'l': if (!document.body.classList.contains('immersive')) openSide(); break;
+      case 'f': toggleImmersive(); break;
+      case '-': case '_': zoom(-120); break;
+      case '+': case '=': zoom(120); break;
+      case 'r': resume(); break;
+      case 'home': goToEdge(0); break;
+      case 'end': goToEdge(lastPage()); break;
+      default: return;
+    }
+    event.preventDefault();
+  });
+
+  let touchStart = null, wheelTime = 0;
+  pageView.addEventListener('touchstart', event => {
+    touchStart = event.touches.length === 1 ? event.touches[0] : null;
+  }, { passive: true });
+  pageView.addEventListener('touchcancel', () => { touchStart = null; }, { passive: true });
+  pageView.addEventListener('touchend', event => {
+    if (!touchStart) return;
+    const touch = [...event.changedTouches].find(item => item.identifier === touchStart.identifier);
+    if (touch && !event.touches.length) {
+      const dx = touch.clientX - touchStart.clientX;
+      const dy = touch.clientY - touchStart.clientY;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) stepPage(dx < 0 ? 1 : -1);
+    }
+    touchStart = null;
+  }, { passive: true });
+  pageView.addEventListener('wheel', event => {
+    if (event.ctrlKey) return;
+    event.preventDefault();
+    const now = performance.now();
+    const threshold = event.deltaMode === 0 ? 4 : 0;
+    if (now - wheelTime < 260 || Math.abs(event.deltaY) <= threshold) return;
+    wheelTime = now;
+    stepPage(event.deltaY > 0 ? 1 : -1);
+  }, { passive: false });
+
+  select.replaceChildren(...chapters.map((chapter, index) =>
+    new Option(label(chapter) + ' · ' + chapter.pages.length + ' 页', index)));
+  $('cnt').textContent = chapters.length + ' 章 · ' + chapters.reduce((sum, chapter) => sum + chapter.pages.length, 0) + ' 页';
+  $('hud').hidden = false;
+  const position = savedPosition();
+  const link = parseLink();
+  $('btnResume').disabled = !position;
+  const start = link || position || { ch: 0, page: 0 };
+  state.ch = start.ch;
+  state.page = safeIndex(start.page, lastPage());
+  render();
+  if (position && !link) toast('已恢复阅读位置：' + imageLabel(state.page));
+  if (!position && !link) scheduleSave();
+})();
+</script>
+</body>
+</html>
